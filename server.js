@@ -32,6 +32,7 @@ const cryptoNoti = require('./lib/cryptoNoti');
 const qbangNoti = require('./lib/qbangNoti');
 const pgIngressGuard = require('./lib/pgIngressGuard');
 const opsManual = require('./lib/opsManual');
+const icopayWebhookSign = require('./lib/icopayWebhookSign');
 
 const app = express();
 /** Nginx 등 리버스 프록시 뒤에서 X-Forwarded-*·req.ip 반영. 끄려면 TRUST_PROXY=0 */
@@ -7718,6 +7719,9 @@ const paysoIngressRuntime = createPaysoIngress({
   stampOmspayCompIdOnBody: stampPaysoCompIdOnBody,
   pgIngressGuard,
   respondPgIngressGuard,
+  appendVoidRefundNotiLog,
+  markVoidNotiSent,
+  markRefundNotiSent,
 });
 
 /** PAYSO webhook: A) ICOPAY outbound / B) PAYSO origin — lib/paysoIngress.js */
@@ -14370,6 +14374,82 @@ function sendMerchantResultBrowserPostFormPage(res, targetUrl, body) {
  * - options.rawBody 가 있으면 수신한 원문 그대로 전송 (가공 없음)
  * - 없으면 body 객체를 contentType에 맞게 직렬화해 전송
  */
+/** ICOPAY 웹훅서명 sync — callback/result URL로 가맹 조회 (additive) */
+function findMerchantByRelayTargetUrl(url) {
+  const u = String(url || '').trim();
+  if (!u) return null;
+  try {
+    for (const m of MERCHANTS.values()) {
+      if (!m || typeof m !== 'object') continue;
+      if (String(m.callbackUrl || '').trim() === u) return m;
+      if (String(m.resultUrl || '').trim() === u) return m;
+      if (String(m.devCallbackUrl || '').trim() === u) return m;
+      if (String(m.devResultUrl || '').trim() === u) return m;
+    }
+  } catch (eFind) {
+    /* ignore */
+  }
+  return null;
+}
+
+/**
+ * ICOPAY → NOTI: 가맹별 웹훅 HMAC 설정 동기(실효 Y/N + secret).
+ * 동일 merchantId 레코드 모두 갱신. 기존 필드·PG 설정은 유지(additive).
+ */
+function applyIcopayWebhookSignSyncToMerchants(merchantId, signYn, secret, clearSecret) {
+  const mid = String(merchantId || '').trim();
+  if (!mid) {
+    return { ok: false, errorCode: 'INVALID_MERCHANT_ID', updated: 0 };
+  }
+  const yn = icopayWebhookSign.normalizeYn(signYn);
+  let updated = 0;
+  const want = mid.toLowerCase();
+  for (const [id, rec] of MERCHANTS.entries()) {
+    if (!rec || typeof rec !== 'object') continue;
+    const idMatch = String(id || '').trim().toLowerCase() === want
+      || String(rec.merchantId || '').trim().toLowerCase() === want;
+    const meta = rec.icopayProvisionMeta && typeof rec.icopayProvisionMeta === 'object'
+      ? rec.icopayProvisionMeta
+      : null;
+    const compMatch = meta
+      && (String(meta.compId || '').trim().toLowerCase() === want
+        || String(meta.merchantId || '').trim().toLowerCase() === want);
+    if (!idMatch && !compMatch) continue;
+    rec.outboundWebhookSignYn = yn;
+    if (clearSecret === true) {
+      delete rec.outboundWebhookSignSecret;
+    } else if (secret != null && String(secret).trim() !== '') {
+      rec.outboundWebhookSignSecret = String(secret).trim();
+    }
+    rec.outboundWebhookSignSyncedAt = new Date().toISOString();
+    MERCHANTS.set(id, rec);
+    updated += 1;
+  }
+  if (updated > 0) {
+    saveMerchants();
+  }
+  let masked = '';
+  if (yn === 'Y' && updated > 0) {
+    for (const m of MERCHANTS.values()) {
+      if (!m) continue;
+      const idOk = String(m.merchantId || '').trim().toLowerCase() === want;
+      const metaOk = m.icopayProvisionMeta
+        && String(m.icopayProvisionMeta.compId || '').trim().toLowerCase() === want;
+      if ((idOk || metaOk) && m.outboundWebhookSignSecret) {
+        masked = icopayWebhookSign.maskSecret(m.outboundWebhookSignSecret);
+        break;
+      }
+    }
+  }
+  return {
+    ok: true,
+    updated,
+    merchantId: mid,
+    outboundWebhookSignYn: yn,
+    outboundWebhookSignSecretMasked: masked,
+  };
+}
+
 async function relayToMerchant(callbackUrl, body, options = {}) {
   const contentType = (options.contentType || '').toString().trim() || 'application/json';
   const rawBody = options.rawBody;
@@ -14402,6 +14482,15 @@ async function relayToMerchant(callbackUrl, body, options = {}) {
     }
   } else {
     data = body;
+  }
+  /* additive: ICOPAY 웹훅서명 — 가맹 callback 릴레이만 (내부 ingress URL 제외) */
+  try {
+    const signMerchant = options.merchant || findMerchantByRelayTargetUrl(callbackUrl);
+    const prepared = icopayWebhookSign.prepareRelayPayload(callbackUrl, data, headers, signMerchant);
+    data = prepared.data;
+    headers = prepared.headers;
+  } catch (eSign) {
+    console.warn('[icopayWebhookSign] relay prepare skip:', eSign && eSign.message ? eSign.message : eSign);
   }
   const res = await axios.post(callbackUrl, data, {
     headers,
@@ -21781,6 +21870,47 @@ app.get('/api/v1/icopay/internal-targets', (req, res) => {
 });
 
 // ICOPAY JPAY / ElementPay Provision API (Bearer 인증)
+/**
+ * ICOPAY → NOTI 웹훅 HMAC 설정 동기 (additive).
+ * POST|PATCH /api/v1/icopay/merchants/:merchantId/webhook-sign
+ * body: { outboundWebhookSignYn: 'Y'|'N', outboundWebhookSignSecret?: string, clearSecret?: boolean }
+ */
+function handleIcopayWebhookSignSync(req, res) {
+  const locale = provisionApiLocale(req);
+  const auth = authenticateIcopayProvisionRequest(req, locale);
+  if (!auth.ok) {
+    return sendProvisionJson(res, auth.status, { success: false, errorCode: auth.errorCode }, locale);
+  }
+  const merchantId = String((req.params && req.params.merchantId) || '').trim();
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const signYn = body.outboundWebhookSignYn != null ? body.outboundWebhookSignYn : body.signYn;
+  const secret = body.outboundWebhookSignSecret != null ? body.outboundWebhookSignSecret : body.secret;
+  const clearSecret = body.clearSecret === true || body.clearSecret === 'Y' || body.clearSecret === 'true';
+  const result = applyIcopayWebhookSignSyncToMerchants(merchantId, signYn, secret, clearSecret);
+  if (!result.ok) {
+    return sendProvisionJson(res, 400, { success: false, errorCode: result.errorCode || 'INVALID_REQUEST' }, locale);
+  }
+  if (result.updated === 0) {
+    return sendProvisionJson(
+      res,
+      404,
+      { success: false, errorCode: 'NOT_FOUND', details: { merchantId } },
+      locale,
+    );
+  }
+  return res.status(200).json({
+    success: true,
+    data: {
+      merchantId: result.merchantId,
+      updated: result.updated,
+      outboundWebhookSignYn: result.outboundWebhookSignYn,
+      outboundWebhookSignSecretMasked: result.outboundWebhookSignSecretMasked || '',
+    },
+  });
+}
+app.post('/api/v1/icopay/merchants/:merchantId/webhook-sign', handleIcopayWebhookSignSync);
+app.patch('/api/v1/icopay/merchants/:merchantId/webhook-sign', handleIcopayWebhookSignSync);
+
 app.post('/api/v1/icopay/merchants/provision', (req, res) => {
   const locale = provisionApiLocale(req);
   const auth = authenticateIcopayProvisionRequest(req, locale);
