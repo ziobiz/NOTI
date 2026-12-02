@@ -8027,6 +8027,57 @@ async function relayKsnetMerchantNotify(merchantId, merchant, notifyBody, rawBod
   return { relaySuccess, relayFailReason };
 }
 
+/** ICOPAY 후속조치(자동무효·자동환불·강제환불) 미러 감지 — 'void' | 'refund' | '' */
+function ksnetFollowUpKind(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const src = String(b.icopay_source || b.icopaySource || '').trim();
+  if (src !== 'ksnet_follow_mirror') return '';
+  const pt = String(b.paymentStatus || b.PaymentStatus || '').trim().toUpperCase();
+  return pt === 'REFUNDED' || pt === '9' ? 'refund' : 'void';
+}
+
+/** 무효·환불 취소 본문을 가맹 릴레이용 노티 본문으로 덮어쓰기 (승인 상태 오인 방지) */
+function applyKsnetFollowUpToNotifyBody(notifyBody, kind) {
+  if (!kind || !notifyBody || typeof notifyBody !== 'object') return notifyBody;
+  const isVoid = kind === 'void';
+  notifyBody.returncode = '00';
+  notifyBody.outcome = isVoid ? 'void' : 'refund';
+  notifyBody.method = isVoid ? 'void' : 'refund';
+  notifyBody.paymentStatus = isVoid ? 'VOID' : 'REFUNDED';
+  notifyBody.PaymentStatus = isVoid ? '7' : '9';
+  notifyBody.chillPaymentStatus = isVoid ? '7' : '9';
+  notifyBody.status = isVoid ? '40' : '42';
+  notifyBody.event = 'pg.payment.status';
+  notifyBody.notifyChannel = 'PAY_FOLLOW';
+  return notifyBody;
+}
+
+/** 무효·환불 이력 기록 + 가맹 릴레이 성공 시 발송 완료 표시 */
+function logKsnetFollowUpVoidRefund(kind, trnId, orderNo, merchantId, relayOk) {
+  if (!kind) return;
+  const tid = String(trnId || '').trim();
+  try {
+    appendVoidRefundNotiLog({
+      type: kind,
+      mode: 'manual',
+      voidNotiOrigin: 'icopay_outbound',
+      transactionId: tid,
+      orderNo: orderNo || '',
+      merchantId: merchantId || '',
+      relayStatus: relayOk ? 'ok' : 'fail',
+      internalStatus: 'skip',
+      env: 'live',
+      pgProvider: 'ksnet',
+    });
+    if (relayOk && tid) {
+      if (kind === 'void') markVoidNotiSent(tid);
+      else markRefundNotiSent(tid);
+    }
+  } catch (e) {
+    console.error('[KSNET] follow-up void-refund log error', e && e.message ? e.message : e);
+  }
+}
+
 async function handleKsnetWebhook(req, res) {
   const cfg = loadKsnetIngressConfig();
   const rawBodyStr = req.rawBodyBuffer ? req.rawBodyBuffer.toString('utf8') : '';
@@ -8086,11 +8137,15 @@ async function handleKsnetWebhook(req, res) {
   let forwardBody = rawBodyStr && String(rawBodyStr).trim() ? rawBodyStr : '';
   if (!forwardBody) forwardBody = JSON.stringify(body || {});
 
-  const ico = await forwardKsnetToIcopay(
-    forwardBody,
-    incomingContentType || 'application/json',
-    1,
-  );
+  const ksFollowKind = ksnetFollowUpKind(body);
+  /* ICOPAY 원본 후속조치 미러는 재포워드하지 않고 가맹 릴레이만 수행 */
+  const ico = ksFollowKind
+    ? { status: 200, headers: { 'content-type': 'application/json' }, data: '{"ok":true,"followUp":true}' }
+    : await forwardKsnetToIcopay(
+        forwardBody,
+        incomingContentType || 'application/json',
+        1,
+      );
   const extracted = extractIcopayCompIdAndOrderFromNotifyResult(ico);
   const compIdHdr = ksnetNoti.cleanCompId(extracted.compId || compIdReqHdr || compIdBody);
   const orderHdr = extracted.orderNo;
@@ -8118,9 +8173,12 @@ async function handleKsnetWebhook(req, res) {
   res.set('Content-Type', outCt);
   res.send(outBody);
 
-  const baseNotifyBody = stampKsnetCompIdOnBody(
-    ksnetNoti.mapKsnetToMerchantNotifyBody(body, orderHdr || order, { compId: compIdHdr, trnId: trno }),
-    compIdHdr,
+  const baseNotifyBody = applyKsnetFollowUpToNotifyBody(
+    stampKsnetCompIdOnBody(
+      ksnetNoti.mapKsnetToMerchantNotifyBody(body, orderHdr || order, { compId: compIdHdr, trnId: trno }),
+      compIdHdr,
+    ),
+    ksFollowKind,
   );
   if (!ksnetNoti.ksnetShouldNotifyMerchant(body)) {
     appendPgNotiLog({
@@ -8199,9 +8257,12 @@ async function handleKsnetWebhook(req, res) {
             routeKey: 'ksnet/webhook',
             merchantId: compIdBase || '',
             kind: 'callback',
-            body: stampKsnetCompIdOnBody(
-              ksnetNoti.mapKsnetToMerchantNotifyBody(body, orderHdr || orderForComp, { compId: compIdBase, trnId: trno }),
-              compIdBase,
+            body: applyKsnetFollowUpToNotifyBody(
+              stampKsnetCompIdOnBody(
+                ksnetNoti.mapKsnetToMerchantNotifyBody(body, orderHdr || orderForComp, { compId: compIdBase, trnId: trno }),
+                compIdBase,
+              ),
+              ksFollowKind,
             ),
             rawBody: forwardBody || undefined,
             targetUrl: '',
@@ -8211,19 +8272,30 @@ async function handleKsnetWebhook(req, res) {
             relayFailReason: compIdBase ? 'Merchant not found for Comp-Id' : 'Missing X-Icopay-Comp-Id',
             pgProvider: 'ksnet',
           });
+          logKsnetFollowUpVoidRefund(ksFollowKind, trno, order, compIdBase, false);
           return;
         }
-        const notifyBody = stampKsnetCompIdOnBody(
-          ksnetNoti.mapKsnetToMerchantNotifyBody(body, orderHdr || orderForComp, { compId: compIdBase, trnId: trno }),
-          compIdBase,
+        const notifyBody = applyKsnetFollowUpToNotifyBody(
+          stampKsnetCompIdOnBody(
+            ksnetNoti.mapKsnetToMerchantNotifyBody(body, orderHdr || orderForComp, { compId: compIdBase, trnId: trno }),
+            compIdBase,
+          ),
+          ksFollowKind,
         );
         try {
-          await relayKsnetMerchantNotify(
+          const relayRes = await relayKsnetMerchantNotify(
             match.merchantId,
             match.merchant,
             notifyBody,
             forwardBody,
             incomingContentType,
+          );
+          logKsnetFollowUpVoidRefund(
+            ksFollowKind,
+            trno,
+            order,
+            match.merchantId,
+            !!(relayRes && relayRes.relaySuccess),
           );
         } catch (e) {
           console.error('[KSNET] merchant relay error', e.message || e);
@@ -8240,6 +8312,7 @@ async function handleKsnetWebhook(req, res) {
             relayFailReason: e.message || String(e),
             pgProvider: 'ksnet',
           });
+          logKsnetFollowUpVoidRefund(ksFollowKind, trno, order, match.merchantId, false);
         }
       })
       .catch((e) => {
