@@ -6,12 +6,16 @@
 .EXAMPLE
   .\scripts\deploy\Deploy-Noti.ps1
   .\scripts\deploy\Deploy-Noti.ps1 -Files @('server.js','lib/elementpayNoti.js')
+  .\scripts\deploy\Deploy-Noti.ps1 -CredPath "$env:USERPROFILE\.noti-deploy\credentials-test.env"
 
 .NOTES
-  자격증명: %USERPROFILE%\.noti-deploy\credentials.env (Git 금지)
+  자격증명 기본: %USERPROFILE%\.noti-deploy\credentials.env (Git 금지)
+  테스트: credentials-test.env + Deploy-Noti-Test.ps1
 #>
 param(
     [string[]]$Files = @('server.js'),
+    [string]$CredPath = "",
+    [switch]$ConfirmLive,
     [switch]$SkipRestart,
     [switch]$WhatIf
 )
@@ -19,7 +23,9 @@ param(
 $ErrorActionPreference = "Stop"
 $ScriptDir = $PSScriptRoot
 $RepoRoot = (Resolve-Path (Join-Path $ScriptDir "..\..")).Path
-$CredPath = Join-Path $env:USERPROFILE ".noti-deploy\credentials.env"
+if ([string]::IsNullOrWhiteSpace($CredPath)) {
+    $CredPath = Join-Path $env:USERPROFILE ".noti-deploy\credentials.env"
+}
 $AskPassCmd = Join-Path $env:TEMP "noti-deploy-askpass.cmd"
 
 function Read-Credentials([string]$path) {
@@ -122,11 +128,26 @@ function Copy-ToRemote($c, [string]$localPath, [string]$remotePath) {
 }
 
 try {
-    Write-Host "=== NOTI 운영 배포 ==="
-    Write-Host "Repo: $RepoRoot"
     $c = Read-Credentials $CredPath
     $remoteDir = Require-Key $c "REMOTE_NOTI_DIR"
     $pm2Name = if ($c.ContainsKey("PM2_APP_NAME") -and $c["PM2_APP_NAME"]) { [string]$c["PM2_APP_NAME"] } else { "pg-noti-relay" }
+    $sshHost = Require-Key $c "SSH_HOST"
+    $isTest = ($CredPath -match 'credentials-test\.env$') -or ($sshHost -eq '162.35.57.220') -or (([string]$c["APP_ENV"]) -eq 'test')
+    $targetLabel = if ($isTest) { "TEST" } else { "운영" }
+    if (-not $isTest -and -not $ConfirmLive -and -not $WhatIf) {
+        throw "라이브(noti.icopay.net) 배포는 명시적 -ConfirmLive 가 필요합니다. 평소는 Deploy-Noti-Test.ps1 을 사용하세요."
+    }
+    $publicUrl = if ($c.ContainsKey("NOTI_PUBLIC_BASE_URL") -and $c["NOTI_PUBLIC_BASE_URL"]) {
+        [string]$c["NOTI_PUBLIC_BASE_URL"]
+    } elseif ($isTest) {
+        "https://test.noti.icopay.net"
+    } else {
+        "https://noti.icopay.net"
+    }
+    Write-Host "=== NOTI $targetLabel 배포 ==="
+    Write-Host "Repo: $RepoRoot"
+    Write-Host "Cred: $CredPath"
+    Write-Host "Host: $sshHost  Dir: $remoteDir"
 
     Invoke-RemoteOrThrow $c "mkdir -p '$remoteDir'"
 
@@ -238,8 +259,8 @@ pm2 list | head -30
         Invoke-RemoteOrThrow $c "cd '$remoteDir' && pm2 save; systemctl is-enabled pm2-root.service 2>/dev/null || true"
     }
 
-    Write-Host "=== NOTI 배포 완료 ==="
-    Write-Host "확인: https://noti.icopay.net/"
+    Write-Host "=== NOTI $targetLabel 배포 완료 ==="
+    Write-Host "확인: $publicUrl/"
 }
 finally {
     Clear-AskPass

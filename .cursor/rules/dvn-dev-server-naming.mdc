@@ -1,0 +1,27 @@
+---
+description: DVN/dvn = 개발 Notification 서버 상세 (고정)
+alwaysApply: true
+---
+
+# DVN = 개발 Notification 서버
+
+상위 명칭 규칙: `server-naming-icopay-noti-dv-dvn.mdc`  
+**DVN** / **dvn** = 개발 Notification(NOTI) 서버. 라이브 **NOTI** 와 별개.
+
+## 대상
+
+| 항목 | 값 |
+|------|-----|
+| 명칭 | DVN / dvn |
+| 도메인 | `https://test.noti.icopay.net` |
+| IP | `162.35.57.220` |
+| 앱 경로 | `/srv/pg-noti` |
+| PM2 | `pg-noti-relay-dev` |
+| 환경 | `APP_ENV=test` → `config-test/` |
+| 배포 | `Deploy-Noti-Test.ps1` + `credentials-test.env` |
+| ICOPAY 연동 | **DV** API `https://api-dev.icopay.co.kr` |
+
+## 금지
+
+- DVN 작업 중 라이브 **NOTI** (`noti.icopay.net` / `172.235.192.86`) 를 수정·배포하지 않는다.
+- DVN 을 **DV**(개발 ICOPAY) 또는 라이브 **ICOPAY** 와 혼동하지 않는다.
