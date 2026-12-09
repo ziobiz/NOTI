@@ -4498,10 +4498,8 @@ async function handleElementPayBrowserResult(req, res) {
   let relaySuccess = false;
   let relayFailReason = '';
   let relayOpts;
-  if (relayFormat === 'json') {
-    relayOpts = { contentType: 'application/json', rawBody: undefined };
-  } else if (relayFormat === 'form') {
-    relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+  if (relayFormat === 'json' || relayFormat === 'form') {
+    relayOpts = buildMerchantRelayOpts(merchant, notifyBody, relayFormat);
   } else {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(notifyBody || {})) {
@@ -4511,6 +4509,7 @@ async function handleElementPayBrowserResult(req, res) {
     relayOpts = {
       contentType: 'application/x-www-form-urlencoded',
       rawBody: params.toString(),
+      merchant: merchant || undefined,
     };
   }
 
@@ -4650,10 +4649,8 @@ async function relayElementPayMerchantNotify(merchantId, merchant, notifyBody, e
   let relayFailReason = '';
   if (enableRelay && targetUrl) {
     let relayOpts;
-    if (relayFormat === 'json') {
-      relayOpts = { contentType: 'application/json', rawBody: undefined };
-    } else if (relayFormat === 'form') {
-      relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+    if (relayFormat === 'json' || relayFormat === 'form') {
+      relayOpts = buildMerchantRelayOpts(merchant, notifyBody, relayFormat);
     } else {
       // raw: JPAY-compatible schema as form (do not dump EP-only original alone)
       const params = new URLSearchParams();
@@ -4664,9 +4661,10 @@ async function relayElementPayMerchantNotify(merchantId, merchant, notifyBody, e
       relayOpts = {
         contentType: 'application/x-www-form-urlencoded',
         rawBody: params.toString(),
+        merchant: merchant || undefined,
       };
     }
-    try {
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -5837,10 +5835,8 @@ async function handleOxBrowserResult(req, res) {
   let relaySuccess = false;
   let relayFailReason = '';
   let relayOpts;
-  if (relayFormat === 'json') {
-    relayOpts = { contentType: 'application/json', rawBody: undefined };
-  } else if (relayFormat === 'form') {
-    relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+  if (relayFormat === 'json' || relayFormat === 'form') {
+    relayOpts = buildMerchantRelayOpts(merchant, notifyBody, relayFormat);
   } else {
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(notifyBody || {})) {
@@ -5850,6 +5846,7 @@ async function handleOxBrowserResult(req, res) {
     relayOpts = {
       contentType: 'application/x-www-form-urlencoded',
       rawBody: params.toString(),
+      merchant: merchant || undefined,
     };
   }
 
@@ -5985,10 +5982,8 @@ async function relayOxMerchantNotify(merchantId, merchant, notifyBody, epRaw, in
   let relayFailReason = '';
   if (enableRelay && targetUrl) {
     let relayOpts;
-    if (relayFormat === 'json') {
-      relayOpts = { contentType: 'application/json', rawBody: undefined };
-    } else if (relayFormat === 'form') {
-      relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+    if (relayFormat === 'json' || relayFormat === 'form') {
+      relayOpts = buildMerchantRelayOpts(merchant, notifyBody, relayFormat);
     } else {
       // raw: JPAY-compatible schema as form (do not dump EP-only original alone)
       const params = new URLSearchParams();
@@ -5999,9 +5994,10 @@ async function relayOxMerchantNotify(merchantId, merchant, notifyBody, epRaw, in
       relayOpts = {
         contentType: 'application/x-www-form-urlencoded',
         rawBody: params.toString(),
+        merchant: merchant || undefined,
       };
     }
-    try {
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -6575,10 +6571,8 @@ async function relayIlkMerchantNotify(merchantId, merchant, notifyBody, rawBody,
   let relayFailReason = '';
   if (enableRelay && targetUrl) {
     let relayOpts;
-    if (relayFormat === 'json') {
-      relayOpts = { contentType: 'application/json', rawBody: undefined };
-    } else if (relayFormat === 'form') {
-      relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+    if (relayFormat === 'json' || relayFormat === 'form') {
+      relayOpts = buildMerchantRelayOpts(merchant, notifyBody, relayFormat);
     } else {
       const params = new URLSearchParams();
       for (const [k, v] of Object.entries(notifyBody || {})) {
@@ -6588,9 +6582,10 @@ async function relayIlkMerchantNotify(merchantId, merchant, notifyBody, rawBody,
       relayOpts = {
         contentType: 'application/x-www-form-urlencoded',
         rawBody: params.toString(),
+        merchant: merchant || undefined,
       };
     }
-    try {
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -6716,21 +6711,10 @@ async function relayQxipayMerchantNotify(merchantId, merchant, notifyBody, rawBo
   let relayFailReason = '';
   let relayFormat = 'json';
   if (enableRelay && targetUrl) {
-    const rf = String((merchant && merchant.relayFormat) || 'json').toLowerCase();
-    relayFormat = rf === 'form' ? 'form' : 'json';
-    let relayOpts = { contentType: 'application/json', rawBody: JSON.stringify(notifyBody || {}) };
-    if (relayFormat === 'form') {
-      const params = new URLSearchParams();
-      for (const [k, v] of Object.entries(notifyBody || {})) {
-        if (v === undefined || v === null) continue;
-        params.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
-      }
-      relayOpts = {
-        contentType: 'application/x-www-form-urlencoded',
-        rawBody: params.toString(),
-      };
-    }
-    try {
+    const relayOpts = buildMerchantRelayOpts(merchant, notifyBody);
+    relayFormat = relayOpts._relayFormat || 'json';
+        if (relayOpts && typeof relayOpts === 'object' && merchant) relayOpts.merchant = merchant;
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -6820,10 +6804,8 @@ async function relayQbangMerchantNotify(merchantId, merchant, notifyBody, rawBod
   let relayFailReason = '';
   if (enableRelay && targetUrl) {
     let relayOpts;
-    if (relayFormat === 'json') {
-      relayOpts = { contentType: 'application/json', rawBody: undefined };
-    } else if (relayFormat === 'form') {
-      relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+    if (relayFormat === 'json' || relayFormat === 'form') {
+      relayOpts = buildMerchantRelayOpts(merchant, notifyBody, relayFormat);
     } else {
       const params = new URLSearchParams();
       for (const [k, v] of Object.entries(notifyBody || {})) {
@@ -6833,9 +6815,10 @@ async function relayQbangMerchantNotify(merchantId, merchant, notifyBody, rawBod
       relayOpts = {
         contentType: 'application/x-www-form-urlencoded',
         rawBody: params.toString(),
+        merchant: merchant || undefined,
       };
     }
-    try {
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -7090,21 +7073,10 @@ async function relayOmspayMerchantNotify(merchantId, merchant, notifyBody, rawBo
   let relayFailReason = '';
   let relayFormat = 'json';
   if (enableRelay && targetUrl) {
-    const rf = String((merchant && merchant.relayFormat) || 'json').toLowerCase();
-    relayFormat = rf === 'form' ? 'form' : 'json';
-    let relayOpts = { contentType: 'application/json', rawBody: JSON.stringify(notifyBody || {}) };
-    if (relayFormat === 'form') {
-      const params = new URLSearchParams();
-      for (const [k, v] of Object.entries(notifyBody || {})) {
-        if (v === undefined || v === null) continue;
-        params.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
-      }
-      relayOpts = {
-        contentType: 'application/x-www-form-urlencoded',
-        rawBody: params.toString(),
-      };
-    }
-    try {
+    const relayOpts = buildMerchantRelayOpts(merchant, notifyBody);
+    relayFormat = relayOpts._relayFormat || 'json';
+        if (relayOpts && typeof relayOpts === 'object' && merchant) relayOpts.merchant = merchant;
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -7646,21 +7618,10 @@ async function relayPaysoMerchantNotify(merchantId, merchant, notifyBody, rawBod
   let relayFailReason = '';
   let relayFormat = 'json';
   if (enableRelay && targetUrl) {
-    const rf = String((merchant && merchant.relayFormat) || 'json').toLowerCase();
-    relayFormat = rf === 'form' ? 'form' : 'json';
-    let relayOpts = { contentType: 'application/json', rawBody: JSON.stringify(notifyBody || {}) };
-    if (relayFormat === 'form') {
-      const params = new URLSearchParams();
-      for (const [k, v] of Object.entries(notifyBody || {})) {
-        if (v === undefined || v === null) continue;
-        params.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
-      }
-      relayOpts = {
-        contentType: 'application/x-www-form-urlencoded',
-        rawBody: params.toString(),
-      };
-    }
-    try {
+    const relayOpts = buildMerchantRelayOpts(merchant, notifyBody);
+    relayFormat = relayOpts._relayFormat || 'json';
+        if (relayOpts && typeof relayOpts === 'object' && merchant) relayOpts.merchant = merchant;
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -7968,21 +7929,10 @@ async function relayKsnetMerchantNotify(merchantId, merchant, notifyBody, rawBod
   let relayFailReason = '';
   let relayFormat = 'json';
   if (enableRelay && targetUrl) {
-    const rf = String((merchant && merchant.relayFormat) || 'json').toLowerCase();
-    relayFormat = rf === 'form' ? 'form' : 'json';
-    let relayOpts = { contentType: 'application/json', rawBody: JSON.stringify(notifyBody || {}) };
-    if (relayFormat === 'form') {
-      const params = new URLSearchParams();
-      for (const [k, v] of Object.entries(notifyBody || {})) {
-        if (v === undefined || v === null) continue;
-        params.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
-      }
-      relayOpts = {
-        contentType: 'application/x-www-form-urlencoded',
-        rawBody: params.toString(),
-      };
-    }
-    try {
+    const relayOpts = buildMerchantRelayOpts(merchant, notifyBody);
+    relayFormat = relayOpts._relayFormat || 'json';
+        if (relayOpts && typeof relayOpts === 'object' && merchant) relayOpts.merchant = merchant;
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -8034,6 +7984,13 @@ function ksnetFollowUpKind(body) {
   if (src !== 'ksnet_follow_mirror') return '';
   const pt = String(b.paymentStatus || b.PaymentStatus || '').trim().toUpperCase();
   return pt === 'REFUNDED' || pt === '9' ? 'refund' : 'void';
+}
+
+/** ICOPAY 만료/실패 미러 — 재포워드 금지, 가맹 릴레이+HMAC만 */
+function ksnetIsFailMirror(body) {
+  const b = body && typeof body === 'object' ? body : {};
+  const src = String(b.icopay_source || b.icopaySource || '').trim();
+  return src === 'ksnet_fail_mirror';
 }
 
 /** 무효·환불 취소 본문을 가맹 릴레이용 노티 본문으로 덮어쓰기 (승인 상태 오인 방지) */
@@ -8138,14 +8095,20 @@ async function handleKsnetWebhook(req, res) {
   if (!forwardBody) forwardBody = JSON.stringify(body || {});
 
   const ksFollowKind = ksnetFollowUpKind(body);
-  /* ICOPAY 원본 후속조치 미러는 재포워드하지 않고 가맹 릴레이만 수행 */
-  const ico = ksFollowKind
-    ? { status: 200, headers: { 'content-type': 'application/json' }, data: '{"ok":true,"followUp":true}' }
-    : await forwardKsnetToIcopay(
-        forwardBody,
-        incomingContentType || 'application/json',
-        1,
-      );
+  const ksFailMirror = ksnetIsFailMirror(body);
+  /* ICOPAY 미러(후속조치·실패)는 재포워드하지 않고 가맹 릴레이(+HMAC)만 수행 */
+  const ico =
+    ksFollowKind || ksFailMirror
+      ? {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          data: ksFailMirror ? '{"ok":true,"failMirror":true}' : '{"ok":true,"followUp":true}',
+        }
+      : await forwardKsnetToIcopay(
+          forwardBody,
+          incomingContentType || 'application/json',
+          1,
+        );
   const extracted = extractIcopayCompIdAndOrderFromNotifyResult(ico);
   const compIdHdr = ksnetNoti.cleanCompId(extracted.compId || compIdReqHdr || compIdBody);
   const orderHdr = extracted.orderNo;
@@ -8720,10 +8683,8 @@ async function relayCryptoMerchantNotify(merchantId, merchant, notifyBody, rawBo
   let relayFailReason = '';
   if (enableRelay && targetUrl) {
     let relayOpts;
-    if (relayFormat === 'json') {
-      relayOpts = { contentType: 'application/json', rawBody: undefined };
-    } else if (relayFormat === 'form') {
-      relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+    if (relayFormat === 'json' || relayFormat === 'form') {
+      relayOpts = buildMerchantRelayOpts(merchant, notifyBody, relayFormat);
     } else {
       const params = new URLSearchParams();
       for (const [k, v] of Object.entries(notifyBody || {})) {
@@ -8733,9 +8694,10 @@ async function relayCryptoMerchantNotify(merchantId, merchant, notifyBody, rawBo
       relayOpts = {
         contentType: 'application/x-www-form-urlencoded',
         rawBody: params.toString(),
+        merchant: merchant || undefined,
       };
     }
-    try {
+      try {
       let relayRes = await relayToMerchant(targetUrl, notifyBody, relayOpts);
       relaySuccess = relayRes.status >= 200 && relayRes.status < 400;
       if (!relaySuccess) {
@@ -11098,12 +11060,33 @@ function jpayRelayOptsFromMerchant(merchant, relayPack) {
   const relayFormat =
     merchant && (merchant.relayFormat === 'json' || merchant.relayFormat === 'form') ? merchant.relayFormat : 'raw';
   if (relayFormat === 'json') {
-    return { contentType: 'application/json', rawBody: undefined };
+    const raw =
+      typeof icopayWebhookSign.stableJsonRaw === 'function'
+        ? icopayWebhookSign.stableJsonRaw((relayPack && relayPack.body) || {})
+        : JSON.stringify((relayPack && relayPack.body) || {});
+    return {
+      contentType: 'application/json; charset=utf-8',
+      rawBody: typeof raw === 'string' ? raw : String(raw),
+      merchant: merchant || undefined,
+    };
   }
   if (relayFormat === 'form') {
-    return { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries((relayPack && relayPack.body) || {})) {
+      if (v === undefined || v === null) continue;
+      params.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+    }
+    return {
+      contentType: 'application/x-www-form-urlencoded',
+      rawBody: params.toString(),
+      merchant: merchant || undefined,
+    };
   }
-  return { contentType: relayPack.contentType, rawBody: relayPack.rawBody };
+  return {
+    contentType: relayPack.contentType,
+    rawBody: relayPack.rawBody,
+    merchant: merchant || undefined,
+  };
 }
 
 /** JPAY: 전산 전송 URL (릴레이 OFF·대체 전송 포함) */
@@ -13895,16 +13878,16 @@ async function sendVoidOrRefundNoti(log, type, mode) {
       if (isJpayVr) {
         sendOpts = jpayRelayOptsFromMerchant(merchant, jpayRelayPack);
       } else {
-        const relayCt = 'application/json';
-        sendOpts = { contentType: relayCt };
+        sendOpts = buildMerchantRelayOpts(merchant, payload);
         if (merchantRelayEnrichmentEnabled(merchant)) {
           const rfVr =
             merchant.relayFormat === 'form' ? 'form' : merchant.relayFormat === 'json' ? 'json' : 'json';
-          const ctVr = rfVr === 'form' ? 'application/x-www-form-urlencoded' : 'application/json';
+          const ctVr = rfVr === 'form' ? 'application/x-www-form-urlencoded' : 'application/json; charset=utf-8';
           const enriched = enrichMerchantRelayPayload(merchant, rfVr, payload, undefined, ctVr, log.env || 'live');
-          const built = buildEnrichedRelayArgs(rfVr, { contentType: ctVr }, payload, enriched);
+          const built = buildEnrichedRelayArgs(rfVr, { contentType: ctVr, merchant }, payload, enriched);
           sendBody = built.body;
           sendOpts = built.relayOpts;
+          if (sendOpts) sendOpts.merchant = merchant;
         }
       }
       const res = await relayToMerchant(url, sendBody, sendOpts);
@@ -14523,6 +14506,42 @@ function applyIcopayWebhookSignSyncToMerchants(merchantId, signYn, secret, clear
   };
 }
 
+/**
+ * 가맹 릴레이 opts — merchant 객체를 반드시 실어 URL 매칭 실패로 서명이 빠지지 않게 함.
+ * JSON은 stringify 1회로 rawBody 고정 (서명 바이트 = 전송 바이트).
+ */
+function buildMerchantRelayOpts(merchant, notifyBody, preferredFormat) {
+  const rf = String(
+    preferredFormat != null && String(preferredFormat).trim() !== ''
+      ? preferredFormat
+      : (merchant && merchant.relayFormat) || 'json',
+  ).toLowerCase();
+  const format = rf === 'form' ? 'form' : 'json';
+  if (format === 'form') {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(notifyBody || {})) {
+      if (v === undefined || v === null) continue;
+      params.append(k, typeof v === 'object' ? JSON.stringify(v) : String(v));
+    }
+    return {
+      contentType: 'application/x-www-form-urlencoded',
+      rawBody: params.toString(),
+      merchant: merchant || undefined,
+      _relayFormat: 'form',
+    };
+  }
+  const raw =
+    typeof icopayWebhookSign.stableJsonRaw === 'function'
+      ? icopayWebhookSign.stableJsonRaw(notifyBody || {})
+      : JSON.stringify(notifyBody || {});
+  return {
+    contentType: 'application/json; charset=utf-8',
+    rawBody: typeof raw === 'string' ? raw : String(raw),
+    merchant: merchant || undefined,
+    _relayFormat: 'json',
+  };
+}
+
 async function relayToMerchant(callbackUrl, body, options = {}) {
   const contentType = (options.contentType || '').toString().trim() || 'application/json';
   const rawBody = options.rawBody;
@@ -14550,13 +14569,19 @@ async function relayToMerchant(callbackUrl, body, options = {}) {
       }
       data = params.toString();
     } else {
-      data = body;
-      if (!headers['Content-Type'].toLowerCase().includes('application/json')) headers['Content-Type'] = 'application/json';
+      /* JSON: object를 그대로 두지 않고 stringify 고정 — 서명·axios 재직렬화 불일치 방지 */
+      data =
+        typeof icopayWebhookSign.stableJsonRaw === 'function'
+          ? icopayWebhookSign.stableJsonRaw(body)
+          : JSON.stringify(body);
+      if (!headers['Content-Type'].toLowerCase().includes('application/json')) {
+        headers['Content-Type'] = 'application/json; charset=utf-8';
+      }
     }
   } else {
     data = body;
   }
-  /* additive: ICOPAY 웹훅서명 — 가맹 callback 릴레이만 (내부 ingress URL 제외) */
+  /* additive: ICOPAY 웹훅서명 — 가맹 callback 릴레이만 (내부 ingress URL 제외). merchant 우선. */
   try {
     const signMerchant = options.merchant || findMerchantByRelayTargetUrl(callbackUrl);
     const prepared = icopayWebhookSign.prepareRelayPayload(callbackUrl, data, headers, signMerchant);
@@ -14569,6 +14594,8 @@ async function relayToMerchant(callbackUrl, body, options = {}) {
     headers,
     timeout: RELAY_TIMEOUT_MS,
     validateStatus: () => true,
+    /* string/Buffer는 그대로 전송 (JSON object 자동 stringify 금지) */
+    transformRequest: [(reqData) => reqData],
   });
   return res;
 }
@@ -14735,6 +14762,7 @@ function enrichMerchantRelayPayload(merchant, relayFormat, body, rawBody, incomi
 /** 보강릴레이용 relayToMerchant 인자 정규화 (원문 raw → 파싱 후 직렬화 시 Content-Type 보정) */
 function buildEnrichedRelayArgs(relayFormat, relayOpts, body, enriched) {
   if (!enriched) return { body, relayOpts };
+  const merchantCarry = relayOpts && relayOpts.merchant ? relayOpts.merchant : undefined;
   const rawLen =
     enriched.rawBody !== undefined && enriched.rawBody !== null
       ? Buffer.isBuffer(enriched.rawBody)
@@ -14747,6 +14775,7 @@ function buildEnrichedRelayArgs(relayFormat, relayOpts, body, enriched) {
       relayOpts: {
         contentType: enriched.relayContentType || 'application/x-www-form-urlencoded',
         rawBody: enriched.rawBody,
+        merchant: merchantCarry,
       },
     };
   }
@@ -14756,9 +14785,17 @@ function buildEnrichedRelayArgs(relayFormat, relayOpts, body, enriched) {
       relayFormat === 'raw' && enriched.relayContentType
         ? enriched.relayContentType
         : baseCt || 'application/json';
+    const raw =
+      typeof icopayWebhookSign.stableJsonRaw === 'function'
+        ? icopayWebhookSign.stableJsonRaw(enriched.body)
+        : JSON.stringify(enriched.body);
     return {
       body: enriched.body,
-      relayOpts: { contentType: useCt, rawBody: undefined },
+      relayOpts: {
+        contentType: useCt.includes('json') ? 'application/json; charset=utf-8' : useCt,
+        rawBody: String(useCt).toLowerCase().includes('json') ? (typeof raw === 'string' ? raw : String(raw)) : undefined,
+        merchant: merchantCarry,
+      },
     };
   }
   return { body, relayOpts };
@@ -15456,12 +15493,14 @@ async function handleNotiRequest(routeKey, req, res) {
   let relayFailReason = '';
   const relayFormat = (merchant.relayFormat === 'json' || merchant.relayFormat === 'form') ? merchant.relayFormat : 'raw';
   let relayOpts;
-  if (relayFormat === 'json') {
-    relayOpts = { contentType: 'application/json', rawBody: undefined };
-  } else if (relayFormat === 'form') {
-    relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+  if (relayFormat === 'json' || relayFormat === 'form') {
+    relayOpts = buildMerchantRelayOpts(merchant, body, relayFormat);
   } else {
-    relayOpts = { contentType: incomingContentType, rawBody: rawBodyStr || undefined };
+    relayOpts = {
+      contentType: incomingContentType,
+      rawBody: rawBodyStr || undefined,
+      merchant: merchant || undefined,
+    };
   }
   let relayBody = body;
   let relayOptsSend = relayOpts;
@@ -15470,6 +15509,7 @@ async function handleNotiRequest(routeKey, req, res) {
     const built = buildEnrichedRelayArgs(relayFormat, relayOpts, body, enriched);
     relayBody = built.body;
     relayOptsSend = built.relayOpts;
+    if (relayOptsSend && merchant) relayOptsSend.merchant = merchant;
   }
   if (enableRelay && targetUrl) {
     try {
@@ -15847,12 +15887,14 @@ async function handleJpayNotiRequest(routeKey, req, res) {
   let relayFailReason = '';
   const relayFormat = (merchant.relayFormat === 'json' || merchant.relayFormat === 'form') ? merchant.relayFormat : 'raw';
   let relayOpts;
-  if (relayFormat === 'json') {
-    relayOpts = { contentType: 'application/json', rawBody: undefined };
-  } else if (relayFormat === 'form') {
-    relayOpts = { contentType: 'application/x-www-form-urlencoded', rawBody: undefined };
+  if (relayFormat === 'json' || relayFormat === 'form') {
+    relayOpts = buildMerchantRelayOpts(merchant, body, relayFormat);
   } else {
-    relayOpts = { contentType: incomingContentType || ctForRelay, rawBody: jpayRelayRaw };
+    relayOpts = {
+      contentType: incomingContentType || ctForRelay,
+      rawBody: jpayRelayRaw,
+      merchant: merchant || undefined,
+    };
   }
 
   if (enableRelay && targetUrl) {
@@ -29245,7 +29287,11 @@ app.post('/admin/cancel-refund/cancel-resend-pg', requireAuth, requirePage('cr_c
     } else {
       // ChillPay 피지 재전송: 취소 고정만 PaymentStatus=2 로 보정
       const bodyToSendCp = { ...bodyToSend, PaymentStatus: 2 };
-      relayRes = await relayToMerchant(targetUrl, bodyToSendCp, { contentType: 'application/json' });
+      relayRes = await relayToMerchant(
+        targetUrl,
+        bodyToSendCp,
+        buildMerchantRelayOpts(merchant, bodyToSendCp, 'json'),
+      );
     }
     const ok = relayRes.status >= 200 && relayRes.status < 300;
     if (ok) {
@@ -32548,10 +32594,18 @@ app.post('/admin/logs/assign-merchant-resend', requireAuth, requirePageAny(['pg_
       relayRes = await relayToMerchant(targetUrl, null, {
         contentType: plan.contentType,
         rawBody: plan.rawBody,
+        merchant: merchant || undefined,
       });
     } else {
-      relayRes = await relayToMerchant(targetUrl, plan.body || bodyToSend, {
-        contentType: plan.contentType,
+      const sendBody = plan.body || bodyToSend;
+      const jsonRaw =
+        typeof icopayWebhookSign.stableJsonRaw === 'function'
+          ? icopayWebhookSign.stableJsonRaw(sendBody)
+          : JSON.stringify(sendBody);
+      relayRes = await relayToMerchant(targetUrl, sendBody, {
+        contentType: plan.contentType || 'application/json; charset=utf-8',
+        rawBody: String(plan.contentType || '').toLowerCase().includes('json') ? jsonRaw : undefined,
+        merchant: merchant || undefined,
       });
     }
     const ok = relayRes.status >= 200 && relayRes.status < 400;
@@ -32646,13 +32700,22 @@ app.post('/admin/logs/resend', requireAuth, requirePageAny(['pg_logs', 'pg_resul
       relayRes = await relayToMerchant(targetUrl, null, {
         contentType: plan.contentType,
         rawBody: plan.rawBody,
+        merchant: resendMerchant || undefined,
       });
     } else {
       let bodyToSend = plan.body;
       if (!bodyToSend || typeof bodyToSend !== 'object' || Array.isArray(bodyToSend)) {
         return res.redirect(base + '?err=no_body&reason=' + encodeURIComponent('노티 본문 형식 오류'));
       }
-      relayRes = await relayToMerchant(targetUrl, bodyToSend, { contentType: plan.contentType });
+      const jsonRaw =
+        typeof icopayWebhookSign.stableJsonRaw === 'function'
+          ? icopayWebhookSign.stableJsonRaw(bodyToSend)
+          : JSON.stringify(bodyToSend);
+      relayRes = await relayToMerchant(targetUrl, bodyToSend, {
+        contentType: plan.contentType || 'application/json; charset=utf-8',
+        rawBody: String(plan.contentType || '').toLowerCase().includes('json') ? jsonRaw : undefined,
+        merchant: resendMerchant || undefined,
+      });
     }
     const ok = relayRes.status >= 200 && relayRes.status < 300;
     const resendKind = (req.body.resendKind || '').toString().toLowerCase() || (() => {
